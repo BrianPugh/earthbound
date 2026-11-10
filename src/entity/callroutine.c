@@ -1898,7 +1898,9 @@ int16_t callroutine_dispatch(uint32_t rom_addr, int16_t entity_offset,
         int16_t slot = ert.current_entity_slot;
 
         /* --- Early exits --- */
-        if (bt.battle_mode_flag != 0) return 0;
+        /* BATTLE_MODE (ow.battle_mode), not BATTLE_MODE_FLAG: it stays set
+         * through INSTANT_WIN_HANDLER, while BATTLE_MODE_FLAG is 0 there. */
+        if (ow.battle_mode != 0) return 0;
         if (dr.using_door != 0) return 0;
 
         /* If swirl is active AND this is the touching enemy, skip straight to collision */
