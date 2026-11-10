@@ -628,11 +628,13 @@ uint16_t opcode_dispatch(uint8_t opcode, int16_t script_offset,
         pc += 2;
         uint8_t bank = sb(pc);
         pc++;
-        for (int i = 0; i < script_bank_count; i++) {
-            if (script_banks[i].rom_bank == bank) {
-                scripts.pc_bank[script_offset] = (uint8_t)i;
-                return script_bank_rom_to_offset(i, target_addr);
-            }
+        /* Pick the bank by address range: several loaded banks can share a
+         * ROM bank byte (the title and naming scripts are both in $C4). */
+        int bank_idx;
+        uint16_t target_off;
+        if (resolve_script_rom_addr(((uint32_t)bank << 16) | target_addr, &bank_idx, &target_off)) {
+            scripts.pc_bank[script_offset] = (uint8_t)bank_idx;
+            return target_off;
         }
         LOG_WARN("WARN: LONGJUMP to unknown bank $%02X\n", bank);
         return pc;
@@ -653,11 +655,13 @@ uint16_t opcode_dispatch(uint8_t opcode, int16_t script_offset,
         stack[stack_off + 1] = (uint8_t)(pc >> 8);
         stack[stack_off + 2] = (uint8_t)scripts.pc_bank[script_offset];
         scripts.stack_offset[script_offset] = stack_off + 3;
-        for (int i = 0; i < script_bank_count; i++) {
-            if (script_banks[i].rom_bank == bank) {
-                scripts.pc_bank[script_offset] = (uint8_t)i;
-                return script_bank_rom_to_offset(i, target_addr);
-            }
+        /* Pick the bank by address range: several loaded banks can share a
+         * ROM bank byte (the title and naming scripts are both in $C4). */
+        int bank_idx;
+        uint16_t target_off;
+        if (resolve_script_rom_addr(((uint32_t)bank << 16) | target_addr, &bank_idx, &target_off)) {
+            scripts.pc_bank[script_offset] = (uint8_t)bank_idx;
+            return target_off;
         }
         LOG_WARN("WARN: LONGCALL to unknown bank $%02X\n", bank);
         return pc;

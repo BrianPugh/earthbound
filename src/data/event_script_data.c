@@ -139,7 +139,7 @@ bool resolve_script_rom_addr(uint32_t rom_addr, int *out_bank_idx, uint16_t *out
     for (int i = 0; i < script_bank_count; i++) {
         if (script_banks[i].rom_bank == rom_bank) {
             uint16_t base = script_banks[i].rom_base_addr;
-            uint16_t end = base + (uint16_t)script_banks[i].size;
+            uint32_t end = (uint32_t)base + script_banks[i].size;
             if (within_bank >= base && within_bank < end) {
                 *out_bank_idx = i;
                 *out_offset = within_bank - base;
