@@ -1173,6 +1173,8 @@ void load_battle_bg(uint16_t layer1_id, uint16_t layer2_id, uint16_t letterbox_s
 /* Savestate load: rebuild the letterbox's per-scanline TM/TS tables, which the
  * savestate leaves out (PPUState savestate boundary). */
 void battle_savestate_rebind(void);
+/* Bind the battle ROM-table pointers (enemy config, actions, NPC AI, ...). */
+void battle_tables_init(void);
 
 /* RELOAD_MAP (asm/overworld/reload_map.asm)
  * Restores overworld map after battle/menu screens. */

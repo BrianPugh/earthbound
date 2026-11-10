@@ -1864,16 +1864,17 @@ StepResult mode_step_level_up(ModeState *state) {
             break;  /* unresolvable: fall through to LU_STAT inline */
         }
         case LU_STAT: {
-            if (st->stage == 0) {
-                /* The tail after the "reached level" text (line 58). */
+            /* The tail after the "reached level" text (line 58). */
+            if (st->stage == 0)
                 dt.blinking_triangle_flag = 2;
-                if (!ensure_stats_growth()) {
-                    /* The assembly returns from LEVEL_UP_CHAR here, skipping
-                     * the growths, the PSI scan AND the flag clear; gain_exp
-                     * still re-checks the threshold. */
-                    st->phase = LU_NEXT;
-                    break;
-                }
+            /* Checked on every entry: a savestate cold-loaded mid-level-up
+             * resumes here at stage > 0 with the tables still unbound. */
+            if (!ensure_stats_growth()) {
+                /* The assembly returns from LEVEL_UP_CHAR here, skipping
+                 * the growths, the PSI scan AND the flag clear; gain_exp
+                 * still re-checks the threshold. */
+                st->phase = LU_NEXT;
+                break;
             }
             while (st->stage < LU_STAGE_COUNT) {
                 uint8_t stage = st->stage++;

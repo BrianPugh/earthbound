@@ -1674,6 +1674,7 @@ void game_init(void) {
     load_event_script_data();
     display_text_init();
     text_system_init();
+    battle_tables_init();
 
     /* Push the permanent GAME_MODE_OVERWORLD root (g_mode_stack[0]) so the first
      * game_loop_step() dispatches its OWP_BOOT_SETUP phase (boot_begin -> intro).

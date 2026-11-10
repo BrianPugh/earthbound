@@ -3870,6 +3870,18 @@ const uint8_t *btl_entry_bg_table;
 const uint8_t *npc_ai_table;
 const uint8_t *consolation_item_table;
 
+/* The asm reads these tables straight from ROM. Bound once by game_init, so
+ * every path sees them, including a savestate loaded into a fresh process
+ * mid-battle (before any btl_begin) and NPC/item use before any battle. */
+void battle_tables_init(void) {
+    btl_entry_ptr_table = ASSET_DATA(ASSET_DATA_BTL_ENTRY_PTR_TABLE_BIN);
+    btl_entry_bg_table = ASSET_DATA(ASSET_DATA_BTL_ENTRY_BG_TABLE_BIN);
+    npc_ai_table = ASSET_DATA(ASSET_DATA_NPC_AI_TABLE_BIN);
+    consolation_item_table = ASSET_DATA(ASSET_DATA_CONSOLATION_ITEM_TABLE_BIN);
+    enemy_config_table = (const EnemyData *)ASSET_DATA(ASSET_DATA_ENEMY_CONFIGURATION_TABLE_BIN);
+    battle_action_table = (const BattleAction *)ASSET_DATA(ASSET_DATA_BATTLE_ACTION_TABLE_BIN);
+}
+
 /* The display_in_battle_text_addr / display_text_wait_addr /
  * display_text_with_prompt_addr prologue (see the top of this file) + a
  * DISPLAY_TEXT child init for `addr`. `prompt` is the with-prompt variant's
@@ -3919,16 +3931,6 @@ static bool battle_push_text_with_prompt(ModeState *child, uint32_t addr) {
 static void btl_begin(BattleRoutineState *st) {
     st->debug_party_flags = 1;
     st->debug_enemy_level = 1;
-
-    /* Load asset tables if not yet loaded */
-    if (!btl_entry_ptr_table)
-        btl_entry_ptr_table = ASSET_DATA(ASSET_DATA_BTL_ENTRY_PTR_TABLE_BIN);
-    if (!btl_entry_bg_table)
-        btl_entry_bg_table = ASSET_DATA(ASSET_DATA_BTL_ENTRY_BG_TABLE_BIN);
-    if (!npc_ai_table)
-        npc_ai_table = ASSET_DATA(ASSET_DATA_NPC_AI_TABLE_BIN);
-    if (!consolation_item_table)
-        consolation_item_table = ASSET_DATA(ASSET_DATA_CONSOLATION_ITEM_TABLE_BIN);
 
     /* ================================================================
      * Phase 1: Initial setup (lines 26-133)
@@ -5923,14 +5925,6 @@ StepResult mode_step_battle(ModeState *ms) {
  * slots against the new ordering, swapping or reassigning as needed.
  */
 static uint16_t get_npc_max_hp(uint8_t member_id) {
-    /* The asm reads NPC_AI_TABLE / ENEMY_CONFIGURATION_TABLE straight from ROM.
-     * Their lazy pointers are first set by btl_begin / load_enemy_spawn_data,
-     * which can come after an NPC joins (Pokey, before any battle), so make
-     * sure they're loaded here rather than returning 0 HP. */
-    if (!npc_ai_table)
-        npc_ai_table = ASSET_DATA(ASSET_DATA_NPC_AI_TABLE_BIN);
-    if (!enemy_config_table)
-        enemy_config_table = (const EnemyData *)ASSET_DATA(ASSET_DATA_ENEMY_CONFIGURATION_TABLE_BIN);
     if (!npc_ai_table || !enemy_config_table) return 0;
     uint8_t enemy_idx = npc_ai_table[member_id * 2 + 1];
     return enemy_config_table[enemy_idx].hp;
