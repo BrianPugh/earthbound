@@ -73,6 +73,7 @@ StepResult mode_step_mosaic_fade(ModeState *st) {
         }
 
         if (s->kind == MF_IN) {
+            ppu.mosaic = 0;  /* @FADE_STEP: STZ MOSAIC_MIRROR, every step */
             uint8_t  b    = ppu.inidisp & 0x0F;
             uint16_t next = (uint16_t)b + s->step;
             if (next >= 0x0F) {
