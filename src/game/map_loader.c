@@ -1143,7 +1143,11 @@ static void load_map_palette_photograph(void) {
 /* True when world tile (world_tx, world_ty) is on the map and its sector uses
  * the loaded tileset combo, i.e. LOAD_MAP_ROW stores its real block. */
 static bool tile_in_loaded_area(int16_t world_tx, int16_t world_ty) {
-    if (world_tx < 0 || world_ty < 0 || !tilesetpalette_data) return false;
+    /* LOAD_MAP_ROW/COLUMN's block bounds (x < 256, y < 320, unsigned, so
+     * negatives fail too); without the x test, tiles past the east edge wrap
+     * into the next sector row. */
+    if ((uint16_t)world_tx / 4 >= 256 || (uint16_t)world_ty / 4 >= 320 || !tilesetpalette_data)
+        return false;
     uint32_t tp_index = (uint32_t)((uint16_t)world_ty >> 4) * 32 + ((uint16_t)world_tx >> 5);
     return tp_index < tilesetpalette_size &&
            (tilesetpalette_data[tp_index] >> 3) == (uint8_t)ml.loaded_tileset_combo;
