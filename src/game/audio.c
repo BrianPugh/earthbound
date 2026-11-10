@@ -94,8 +94,19 @@ static bool spc_echoed_stop(const Apu *a) { return a->outPorts[0] == 0; }
  * writes and waits are queued here in program order and audio_generate_samples
  * executes them between SPC cycle slices, so the audio rendered while the
  * engine stops and loads is part of the output stream. Port writes made while
- * the queue is busy join it, so they reach the SPC after the transfer, as the
- * blocked CPU's later writes would; the SFX queue isn't drained meanwhile.
+ * a transfer is pending join the queue behind it, so they reach the SPC after
+ * the transfer, as the blocked CPU's later writes would; the SFX queue isn't
+ * drained meanwhile.
+ *
+ * Every port write goes through the queue, tagged with the game frame it was
+ * made in: the first op of each frame (frame_start) waits for an SPC frame
+ * boundary, and each audio_generate_samples frame releases one game frame's
+ * ops. On hardware the SPC700 runs alongside the CPU, and its READ_PORT polls
+ * every port on the engine's 16 ms tempo tick (main.spc700.s), so it sees
+ * PROCESS_SFX_QUEUE's one APUIO3 write per frame. The audio callback renders
+ * a buffer (~2 frames) at a time, so writing the ports directly let a frame's
+ * write overwrite the previous frame's before the engine ran and polled it,
+ * and that sound effect was lost.
  *
  * Nothing in the game reads the APU, so the only observable is the audio. When
  * nobody pulls samples (headless without --record-audio, fast-forward), the
@@ -107,6 +118,7 @@ typedef struct {
     uint8_t kind;
     uint8_t port;         /* APU_OP_PORT */
     uint8_t value;
+    bool frame_start;     /* first op of a game frame: waits for an SPC frame */
 } ApuOp;
 #define APU_OP_QUEUE_SIZE 32
 #define APU_UNPULLED_FRAMES 30
@@ -119,6 +131,10 @@ typedef struct {
 static ApuOp apu_ops[APU_OP_QUEUE_SIZE];
 static uint8_t apu_ops_head;
 static uint8_t apu_ops_count;
+static uint8_t apu_ops_blocking; /* queued WAIT/UPLOAD ops: the asm's CPU is blocked */
+static bool apu_new_frame;       /* next pushed op starts a game frame */
+static bool apu_frame_token;     /* this SPC frame may release a game frame's ops */
+static bool apu_ops_draining;    /* apu_ops_drain_inline: ignore frame boundaries */
 static uint8_t apu_op_phase;   /* APU_OP_UPLOAD progress */
 static int apu_op_waited;      /* SPC cycles spent in the head op's current wait */
 static uint8_t frames_unpulled;
@@ -177,10 +193,17 @@ static bool apu_upload_step(const ApuOp *op) {
 
 /* Run queued ops until one has to wait for the SPC700. Returns true while an
  * op is waiting (the caller runs SPC cycles and calls again), false once the
- * queue is empty. Caller holds the audio lock. */
+ * queue is empty or its head is a later game frame's, which the next SPC
+ * frame releases. Caller holds the audio lock. */
 static bool apu_ops_step(void) {
     while (apu_ops_count) {
-        const ApuOp *op = &apu_ops[apu_ops_head];
+        ApuOp *op = &apu_ops[apu_ops_head];
+        if (op->frame_start && !apu_ops_draining) {
+            if (!apu_frame_token)
+                return false;  /* the next game frame's ops wait for the next SPC frame */
+            apu_frame_token = false;
+            op->frame_start = false;
+        }
         bool done;
         switch (op->kind) {
         case APU_OP_PORT:
@@ -197,6 +220,8 @@ static bool apu_ops_step(void) {
             break;
         }
         if (!done) return true;
+        if (op->kind != APU_OP_PORT)
+            apu_ops_blocking--;
         apu_ops_head = (uint8_t)((apu_ops_head + 1) % APU_OP_QUEUE_SIZE);
         apu_ops_count--;
         apu_op_phase = 0;
@@ -220,9 +245,11 @@ static void apu_run_cycles(int cycles) {
 
 /* Run the whole queue now; the audio it renders is not heard (no consumer). */
 static void apu_ops_drain_inline(void) {
+    apu_ops_draining = true;
     while (apu_ops_step()) {
         apu_op_waited += apu_runCycles(apu, APU_WAIT_SLICE);
     }
+    apu_ops_draining = false;
     audio_read_pos = apu->dsp->sampleOffset;
 }
 
@@ -233,17 +260,18 @@ static void apu_op_push(ApuOp op) {
         apu_op_phase = 0;
         apu_op_waited = 0;
     }
+    op.frame_start = apu_new_frame;
+    apu_new_frame = false;
+    if (op.kind != APU_OP_PORT)
+        apu_ops_blocking++;
     apu_ops[(apu_ops_head + apu_ops_count) % APU_OP_QUEUE_SIZE] = op;
     apu_ops_count++;
 }
 
-/* CPU write to an APU port: immediate when the queue is idle, else in order
- * behind the pending transfer. Caller holds the audio lock. */
+/* CPU write to an APU port: reaches the SPC in order with the other queued
+ * ops, at the SPC frame of the game frame it was made in. Caller holds the
+ * audio lock. */
 static void apu_port_write(uint8_t port, uint8_t value) {
-    if (apu_ops_count == 0) {
-        apu->inPorts[port] = value;
-        return;
-    }
     ApuOp op = { .kind = APU_OP_PORT, .port = port, .value = value };
     apu_op_push(op);
 }
@@ -301,6 +329,10 @@ void audio_init(void) {
     memset(sfx_queue, 0, sizeof(sfx_queue));
     apu_ops_head = 0;
     apu_ops_count = 0;
+    apu_ops_blocking = 0;
+    apu_new_frame = true;
+    apu_frame_token = false;
+    apu_ops_draining = false;
     apu_op_phase = 0;
     apu_op_waited = 0;
     frames_unpulled = 0;
@@ -358,6 +390,7 @@ void audio_shutdown(void) {
         apu_free(apu);
         apu = NULL;
         apu_ops_count = 0;
+        apu_ops_blocking = 0;
     }
     dataset_table = NULL;
     dataset_table_count = 0;
@@ -526,12 +559,14 @@ void audio_process_sfx_queue(void) {
     if (!apu) return;
 
     /* Dequeue one SFX per frame and write to port 3 (matching PROCESS_SFX_QUEUE).
-     * Not while an APU transfer is pending: the asm's CPU is blocked in it. */
+     * Not while an APU transfer is pending: the asm's CPU is blocked in it.
+     * This is the NMI, so the port writes from here on belong to a new frame. */
     audio_lock();
     if (apu_ops_count && ++frames_unpulled > APU_UNPULLED_FRAMES)
         apu_ops_drain_inline();
-    if (apu_ops_count == 0 && sfx_queue_start != sfx_queue_end) {
-        apu->inPorts[3] = sfx_queue[sfx_queue_start];
+    apu_new_frame = true;
+    if (apu_ops_blocking == 0 && sfx_queue_start != sfx_queue_end) {
+        apu_port_write(3, sfx_queue[sfx_queue_start]);
         sfx_queue_start = (sfx_queue_start + 1) & 7;
     }
     audio_unlock();
@@ -548,6 +583,7 @@ void audio_generate_samples(int16_t *buffer, int samples) {
     /* Run the SPC700 until a frame of new samples is ready, then read them
      * (resampled to `samples`; callers pass AUDIO_FRAME_SAMPLES, so 1:1). */
     frames_unpulled = 0;
+    apu_frame_token = true;
     const Dsp *dsp = apu->dsp;
     uint16_t avail;
     while ((avail = (uint16_t)(dsp->sampleOffset - audio_read_pos)) < AUDIO_FRAME_SAMPLES)
